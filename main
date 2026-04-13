@@ -1,0 +1,614 @@
+import { useState, useEffect } from "react";
+
+const EVENTS = [
+  { id:"haldi",    name:"Haldi Lunch",      emoji:"🌼", day:"Day 1",
+    c1:"#F59E0B",  c2:"#FB923C", lt:"#FFFBEB", dk:"#78350F",
+    desc:"Turmeric blessings & festive fun" },
+  { id:"sangeet",  name:"Sangeet Cocktail", emoji:"💃", day:"Day 2",
+    c1:"#DB2777",  c2:"#9333EA", lt:"#FDF4FF", dk:"#831843",
+    desc:"Dance, music & cocktails" },
+  { id:"baraat",   name:"Baraat & Jaimal",  emoji:"🎺", day:"Day 3",
+    c1:"#DC2626",  c2:"#EA580C", lt:"#FFF1F0", dk:"#7F1D1D",
+    desc:"Grand procession & garland ceremony" },
+  { id:"reception",name:"Reception",        emoji:"🥂", day:"Day 4",
+    c1:"#1D4ED8",  c2:"#4F46E5", lt:"#EFF6FF", dk:"#1E3A5F",
+    desc:"Elegant dinner celebration" },
+];
+
+const DEF_FAMILY = [
+  {name:"Bride",role:""},{name:"Groom",role:""},{name:"Bride's Mother",role:"Maternal Side"},
+  {name:"Bride's Father",role:"Paternal Side"},{name:"Groom's Mother",role:"Maternal Side"},
+  {name:"Groom's Father",role:"Paternal Side"},{name:"Bride's Sister",role:""},
+  {name:"Groom's Brother",role:""},{name:"Maid of Honor",role:"Bridal Party"},
+  {name:"Best Man",role:"Groomsmen"},{name:"Wedding Planner",role:"Coordinator"},
+];
+
+const CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=Nunito:wght@300;400;600;700&display=swap');
+*{box-sizing:border-box;margin:0;padding:0;}
+.ev-card{transition:transform 0.25s,box-shadow 0.25s;cursor:pointer;}
+.ev-card:hover{transform:translateY(-4px);box-shadow:0 16px 36px rgba(0,0,0,0.18)!important;}
+.tcard{transition:transform 0.15s;}
+.tcard:hover{transform:translateY(-1px);}
+.btn{transition:opacity 0.18s,transform 0.18s;}
+.btn:hover{opacity:0.87;}
+.fab:hover{transform:scale(1.12) rotate(45deg)!important;}
+input:focus,select:focus,textarea:focus{outline:none!important;border-color:#C9A84C!important;box-shadow:0 0 0 3px rgba(201,168,76,0.15)!important;}
+::-webkit-scrollbar{width:4px;height:4px;}
+::-webkit-scrollbar-thumb{background:#DDD;border-radius:2px;}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+`;
+
+const S = {
+  get: async (k,d) => { try { const r=await window.storage.get(k); return r?JSON.parse(r.value):d; } catch { return d; } },
+  set: async (k,v) => { try { await window.storage.set(k,JSON.stringify(v)); } catch {} }
+};
+
+const fmtDate = d => d ? new Date(d+"T12:00").toLocaleDateString("en",{month:"short",day:"numeric"}) : "";
+const isOverdue = (dl,done) => !done && !!dl && new Date(dl+"T23:59") < new Date();
+const pColors = {High:"#EF4444",Medium:"#F59E0B",Low:"#22C55E"};
+const annMeta = {info:{col:"#3B82F6",ico:"ℹ️",lbl:"Info"},urgent:{col:"#EF4444",ico:"🚨",lbl:"Urgent"},reminder:{col:"#F59E0B",ico:"⏰",lbl:"Reminder"},celebrate:{col:"#EC4899",ico:"🎉",lbl:"Celebrate"}};
+const AVATARS = ["👩","👨","👵","👴","🧑","👧","👦","🧔","👩‍🦱","👩‍🦳","🧕","👲"];
+
+const inpSt = {width:"100%",padding:"10px 12px",border:"1.5px solid #E5E7EB",borderRadius:10,fontSize:14,background:"#FAFAFA",color:"#1E3A5F",fontFamily:"'Nunito',sans-serif"};
+
+function Field({label,children}) {
+  return (
+    <div style={{marginBottom:14}}>
+      <div style={{fontSize:10,color:"#AAA",letterSpacing:1.2,textTransform:"uppercase",fontFamily:"'Nunito',sans-serif",marginBottom:5}}>{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function Modal({title,onClose,children}) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.58)",zIndex:500,display:"flex",alignItems:"flex-end"}}>
+      <div style={{background:"#FFFDF9",borderRadius:"24px 24px 0 0",width:"100%",maxHeight:"90vh",overflowY:"auto",padding:"24px 20px 48px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:22}}>
+          <h2 style={{fontSize:22,color:"#1E3A5F",fontFamily:"'Cormorant Garamond',serif"}}>{title}</h2>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:22,cursor:"pointer",color:"#BBB",lineHeight:1}}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function TaskModal({family,addTask,close,defaultEv}) {
+  const [f,setF] = useState({title:"",desc:"",event:defaultEv||"haldi",assignee:"",deadline:"",priority:"Medium"});
+  const u = k => e => setF(p=>({...p,[k]:e.target.value}));
+  const submit = () => { if(!f.title.trim()) return; addTask(f); close(); };
+  return (
+    <Modal title="✦ Create Task" onClose={close}>
+      <Field label="Task Title *"><input value={f.title} onChange={u("title")} placeholder="e.g. Confirm floral arrangements" style={inpSt} autoFocus /></Field>
+      <Field label="Description"><textarea value={f.desc} onChange={u("desc")} placeholder="Optional details..." style={{...inpSt,minHeight:70,resize:"vertical"}} /></Field>
+      <Field label="Event">
+        <select value={f.event} onChange={u("event")} style={inpSt}>
+          {EVENTS.map(e=><option key={e.id} value={e.id}>{e.emoji} {e.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Assign To">
+        <select value={f.assignee} onChange={u("assignee")} style={inpSt}>
+          <option value="">— Select person —</option>
+          {family.map(m=><option key={m} value={m}>{m}</option>)}
+        </select>
+      </Field>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Field label="Deadline"><input type="date" value={f.deadline} onChange={u("deadline")} style={inpSt} /></Field>
+        <Field label="Priority">
+          <select value={f.priority} onChange={u("priority")} style={inpSt}>
+            <option>High</option><option>Medium</option><option>Low</option>
+          </select>
+        </Field>
+      </div>
+      <button onClick={submit} className="btn" style={{width:"100%",padding:13,background:"linear-gradient(135deg,#C9A84C,#F59E0B)",border:"none",borderRadius:12,color:"#FFF",fontSize:17,fontFamily:"'Cormorant Garamond',serif",cursor:"pointer",marginTop:8,letterSpacing:0.5}}>
+        Create Task ✦
+      </button>
+    </Modal>
+  );
+}
+
+function AnnModal({addAnn,close}) {
+  const [f,setF] = useState({title:"",msg:"",type:"info"});
+  const u = k => e => setF(p=>({...p,[k]:e.target.value}));
+  const submit = () => { if(!f.title.trim()) return; addAnn(f); close(); };
+  return (
+    <Modal title="📢 New Announcement" onClose={close}>
+      <Field label="Title *"><input value={f.title} onChange={u("title")} placeholder="Share something important..." style={inpSt} autoFocus /></Field>
+      <Field label="Message"><textarea value={f.msg} onChange={u("msg")} placeholder="Details..." style={{...inpSt,minHeight:90,resize:"vertical"}} /></Field>
+      <Field label="Type">
+        <select value={f.type} onChange={u("type")} style={inpSt}>
+          <option value="info">ℹ️ Info</option>
+          <option value="urgent">🚨 Urgent</option>
+          <option value="reminder">⏰ Reminder</option>
+          <option value="celebrate">🎉 Celebration</option>
+        </select>
+      </Field>
+      <button onClick={submit} className="btn" style={{width:"100%",padding:13,background:"linear-gradient(135deg,#DB2777,#9333EA)",border:"none",borderRadius:12,color:"#FFF",fontSize:17,fontFamily:"'Cormorant Garamond',serif",cursor:"pointer",marginTop:8}}>
+        Post Announcement
+      </button>
+    </Modal>
+  );
+}
+
+function VendorModal({addVendor,close}) {
+  const [f,setF] = useState({name:"",cat:"",phone:"",email:"",event:"all",notes:""});
+  const u = k => e => setF(p=>({...p,[k]:e.target.value}));
+  const submit = () => { if(!f.name.trim()) return; addVendor(f); close(); };
+  return (
+    <Modal title="📋 Add Vendor" onClose={close}>
+      <Field label="Vendor / Business Name *"><input value={f.name} onChange={u("name")} placeholder="e.g. Flowers by Rina" style={inpSt} autoFocus /></Field>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Field label="Category"><input value={f.cat} onChange={u("cat")} placeholder="e.g. Florist" style={inpSt} /></Field>
+        <Field label="For Event">
+          <select value={f.event} onChange={u("event")} style={inpSt}>
+            <option value="all">All Events</option>
+            {EVENTS.map(e=><option key={e.id} value={e.id}>{e.emoji} {e.name}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+        <Field label="Phone"><input value={f.phone} onChange={u("phone")} placeholder="+91 98765..." style={inpSt} /></Field>
+        <Field label="Email"><input value={f.email} onChange={u("email")} placeholder="vendor@..." style={inpSt} /></Field>
+      </div>
+      <Field label="Notes / Payment Info"><textarea value={f.notes} onChange={u("notes")} placeholder="Contract details, balance due, timing..." style={{...inpSt,minHeight:60,resize:"vertical"}} /></Field>
+      <button onClick={submit} className="btn" style={{width:"100%",padding:13,background:"linear-gradient(135deg,#1D4ED8,#4F46E5)",border:"none",borderRadius:12,color:"#FFF",fontSize:17,fontFamily:"'Cormorant Garamond',serif",cursor:"pointer",marginTop:8}}>
+        Add Vendor
+      </button>
+    </Modal>
+  );
+}
+
+function MemberModal({addMember,close}) {
+  const [name,setName] = useState("");
+  const [role,setRole] = useState("");
+  const submit = () => { if(!name.trim()) return; addMember({name:name.trim(),role:role.trim()}); close(); };
+  return (
+    <Modal title="👤 Add Family Member" onClose={close}>
+      <Field label="Full Name *"><input value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Bride's Aunt" style={inpSt} autoFocus onKeyDown={e=>e.key==="Enter"&&submit()} /></Field>
+      <Field label="Role / Relation"><input value={role} onChange={e=>setRole(e.target.value)} placeholder="e.g. Maternal Aunt from Mumbai" style={inpSt} /></Field>
+      <button onClick={submit} className="btn" style={{width:"100%",padding:13,background:"linear-gradient(135deg,#059669,#10B981)",border:"none",borderRadius:12,color:"#FFF",fontSize:17,fontFamily:"'Cormorant Garamond',serif",cursor:"pointer",marginTop:8}}>
+        Add Member
+      </button>
+    </Modal>
+  );
+}
+
+/* ─── HOME PAGE ───────────────────────────────────────────────────────────── */
+function HomePage({tasks,guests,setGuests,budget,setBudget,setTab,setFilterEv,anns}) {
+  const total=tasks.length, done=tasks.filter(t=>t.done).length, over=tasks.filter(t=>isOverdue(t.deadline,t.done)).length;
+  return (
+    <div>
+      <div style={{textAlign:"center",marginBottom:22}}>
+        <div style={{fontSize:28,marginBottom:2}}>💍</div>
+        <div style={{fontSize:11,color:"#C9A84C",letterSpacing:3,fontFamily:"'Nunito',sans-serif"}}>FAMILY COORDINATION HUB</div>
+      </div>
+
+      {/* Stats */}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:24}}>
+        {[{l:"Total Tasks",v:total,col:"#1D4ED8"},{l:"Completed",v:done,col:"#059669"},{l:"Overdue",v:over,col:"#DC2626"}].map(({l,v,col})=>(
+          <div key={l} style={{background:"#FFF",borderRadius:14,padding:"12px 8px",textAlign:"center",boxShadow:"0 2px 12px rgba(0,0,0,0.05)",border:`1.5px solid ${col}20`}}>
+            <div style={{fontSize:28,fontWeight:700,color:col,fontFamily:"'Cormorant Garamond',serif",lineHeight:1}}>{v}</div>
+            <div style={{fontSize:10,color:"#BBB",fontFamily:"'Nunito',sans-serif",letterSpacing:0.3,marginTop:3}}>{l}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Event Cards */}
+      <div style={{fontSize:11,color:"#CCC",letterSpacing:3,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:12}}>✦ The Four Events</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:26}}>
+        {EVENTS.map(ev=>{
+          const evT=tasks.filter(t=>t.event===ev.id), evD=evT.filter(t=>t.done).length;
+          const pct=evT.length?(evD/evT.length)*100:0;
+          return (
+            <div key={ev.id} className="ev-card" onClick={()=>{setFilterEv(ev.id);setTab("tasks");}}
+              style={{background:`linear-gradient(135deg,${ev.c1},${ev.c2})`,borderRadius:20,padding:"18px 14px",color:"#FFF",boxShadow:`0 8px 24px ${ev.c1}45`,position:"relative",overflow:"hidden"}}>
+              <div style={{position:"absolute",top:-10,right:-10,fontSize:64,opacity:0.12,transform:"rotate(15deg)",pointerEvents:"none"}}>{ev.emoji}</div>
+              <div style={{fontSize:28,marginBottom:6}}>{ev.emoji}</div>
+              <div style={{fontSize:15,fontWeight:700,fontFamily:"'Cormorant Garamond',serif",lineHeight:1.2}}>{ev.name}</div>
+              <div style={{fontSize:10,opacity:0.75,fontFamily:"'Nunito',sans-serif",marginTop:2,marginBottom:12}}>{ev.day}</div>
+              <div style={{background:"rgba(255,255,255,0.22)",borderRadius:10,padding:"7px 10px"}}>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:11,fontFamily:"'Nunito',sans-serif",marginBottom:5}}>
+                  <span>{evD}/{evT.length} tasks done</span>
+                  <span>{Math.round(pct)}%</span>
+                </div>
+                <div style={{background:"rgba(255,255,255,0.3)",borderRadius:3,height:5}}>
+                  <div style={{background:"#FFF",height:"100%",borderRadius:3,width:`${pct}%`,transition:"width 0.6s ease"}} />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Guest Counts */}
+      <div style={{fontSize:11,color:"#CCC",letterSpacing:3,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:12}}>✦ Guest Count Tracker</div>
+      <div style={{background:"#FFF",borderRadius:16,padding:"16px",boxShadow:"0 2px 14px rgba(0,0,0,0.05)",marginBottom:22}}>
+        {EVENTS.map((ev,i)=>(
+          <div key={ev.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",paddingBottom:i<3?10:0,marginBottom:i<3?10:0,borderBottom:i<3?"1px solid #F3F4F6":"none"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              <div style={{width:10,height:10,borderRadius:"50%",background:`linear-gradient(135deg,${ev.c1},${ev.c2})`,flexShrink:0}} />
+              <span style={{fontSize:13,color:"#333",fontFamily:"'Nunito',sans-serif"}}>{ev.name}</span>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              <input type="number" value={guests[ev.id]||""} onChange={e=>setGuests(p=>({...p,[ev.id]:e.target.value}))} placeholder="0"
+                style={{width:72,padding:"5px 8px",border:"1.5px solid #E5E7EB",borderRadius:8,fontSize:13,textAlign:"center",fontFamily:"'Nunito',sans-serif",background:"#FAFAFA",color:"#1E3A5F"}} />
+              <span style={{fontSize:11,color:"#CCC",fontFamily:"'Nunito',sans-serif"}}>guests</span>
+            </div>
+          </div>
+        ))}
+        <div style={{borderTop:"1px solid #F3F4F6",marginTop:12,paddingTop:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{fontSize:12,color:"#AAA",fontFamily:"'Nunito',sans-serif"}}>Total Guests</span>
+          <span style={{fontSize:20,fontFamily:"'Cormorant Garamond',serif",color:"#1E3A5F",fontWeight:600}}>
+            {Object.values(guests).reduce((a,v)=>a+(Number(v)||0),0).toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      {/* Budget Tracker */}
+      <div style={{fontSize:11,color:"#CCC",letterSpacing:3,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:12}}>✦ Budget Tracker</div>
+      <div style={{background:"#FFF",borderRadius:16,padding:"16px",boxShadow:"0 2px 14px rgba(0,0,0,0.05)",marginBottom:22}}>
+        {EVENTS.map((ev,i)=>(
+          <div key={ev.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",paddingBottom:i<3?10:0,marginBottom:i<3?10:0,borderBottom:i<3?"1px solid #F3F4F6":"none"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              <span style={{fontSize:15}}>{ev.emoji}</span>
+              <span style={{fontSize:13,color:"#333",fontFamily:"'Nunito',sans-serif"}}>{ev.name}</span>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:5}}>
+              <span style={{fontSize:12,color:"#AAA",fontFamily:"'Nunito',sans-serif"}}>₹</span>
+              <input type="number" value={budget[ev.id]||""} onChange={e=>setBudget(p=>({...p,[ev.id]:e.target.value}))} placeholder="0"
+                style={{width:100,padding:"5px 8px",border:"1.5px solid #E5E7EB",borderRadius:8,fontSize:13,textAlign:"right",fontFamily:"'Nunito',sans-serif",background:"#FAFAFA",color:"#1E3A5F"}} />
+            </div>
+          </div>
+        ))}
+        <div style={{borderTop:"1px solid #F3F4F6",marginTop:12,paddingTop:12,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <span style={{fontSize:12,color:"#AAA",fontFamily:"'Nunito',sans-serif"}}>Total Budget</span>
+          <span style={{fontSize:20,fontFamily:"'Cormorant Garamond',serif",color:"#1E3A5F",fontWeight:600}}>
+            ₹{Object.values(budget).reduce((a,v)=>a+(Number(v)||0),0).toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      {/* Recent Notices */}
+      {anns.length>0 && (
+        <>
+          <div style={{fontSize:11,color:"#CCC",letterSpacing:3,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:12}}>✦ Latest Notices</div>
+          {[...anns].reverse().slice(0,2).map(a=>{
+            const {col,ico}=annMeta[a.type]||annMeta.info;
+            return (
+              <div key={a.id} style={{background:"#FFF",borderRadius:12,padding:"12px 14px",marginBottom:8,boxShadow:"0 2px 8px rgba(0,0,0,0.04)",borderLeft:`4px solid ${col}`,border:`1px solid ${col}25`,borderLeftWidth:4}}>
+                <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:4}}>
+                  <span style={{fontSize:14}}>{ico}</span>
+                  <span style={{fontFamily:"'Cormorant Garamond',serif",fontSize:15,color:"#1E3A5F"}}>{a.title}</span>
+                </div>
+                {a.msg&&<div style={{fontFamily:"'Nunito',sans-serif",fontSize:12,color:"#888",lineHeight:1.5}}>{a.msg}</div>}
+              </div>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ─── TASKS PAGE ──────────────────────────────────────────────────────────── */
+function TasksPage({tasks,family,filterEv,setFilterEv,toggleTask,delTask,setModal}) {
+  const filtered = filterEv==="all" ? tasks : tasks.filter(t=>t.event===filterEv);
+  const sorted = [...filtered].sort((a,b)=>{
+    if(a.done!==b.done) return a.done?1:-1;
+    if(isOverdue(a.deadline,a.done)!==isOverdue(b.deadline,b.done)) return isOverdue(a.deadline,a.done)?-1:1;
+    const po={High:0,Medium:1,Low:2};
+    if((po[a.priority]||1)!==(po[b.priority]||1)) return (po[a.priority]||1)-(po[b.priority]||1);
+    return (a.deadline||"z").localeCompare(b.deadline||"z");
+  });
+  return (
+    <div>
+      <div style={{display:"flex",gap:8,overflowX:"auto",paddingBottom:12,marginBottom:14,WebkitOverflowScrolling:"touch"}}>
+        {[{id:"all",name:"All Tasks",emoji:"📋",c1:"#1E3A5F",c2:"#374151"},...EVENTS].map(ev=>{
+          const active=filterEv===ev.id;
+          return (
+            <button key={ev.id} onClick={()=>setFilterEv(ev.id)} className="btn"
+              style={{padding:"6px 13px",borderRadius:20,border:"1.5px solid",whiteSpace:"nowrap",fontSize:12,cursor:"pointer",fontFamily:"'Nunito',sans-serif",
+                background:active?`linear-gradient(135deg,${ev.c1},${ev.c2})`:"#FFF",
+                color:active?"#FFF":ev.c1,borderColor:ev.c1}}>
+              {ev.id==="all"?"All Tasks":`${ev.emoji} ${ev.name}`}
+            </button>
+          );
+        })}
+      </div>
+
+      <button onClick={()=>setModal("task")} className="btn"
+        style={{width:"100%",padding:"11px",border:"2px dashed #C9A84C",borderRadius:14,background:"#FFFBF0",color:"#C9A84C",fontFamily:"'Cormorant Garamond',serif",fontSize:16,cursor:"pointer",marginBottom:14,letterSpacing:0.5}}>
+        + Create New Task
+      </button>
+
+      {sorted.length===0&&(
+        <div style={{textAlign:"center",padding:"50px 20px",color:"#CCC"}}>
+          <div style={{fontSize:44,marginBottom:8}}>📋</div>
+          <div style={{fontFamily:"'Nunito',sans-serif",fontSize:13}}>No tasks yet — tap + to create one!</div>
+        </div>
+      )}
+
+      {sorted.map(task=>{
+        const ev=EVENTS.find(e=>e.id===task.event)||EVENTS[0];
+        const od=isOverdue(task.deadline,task.done);
+        const pc=pColors[task.priority]||"#999";
+        return (
+          <div key={task.id} className="tcard" style={{
+            background:"#FFF",borderRadius:14,padding:"14px",marginBottom:10,
+            boxShadow:od?"0 2px 16px rgba(220,38,38,0.10)":"0 2px 10px rgba(0,0,0,0.05)",
+            border:od?"1.5px solid #FECACA":task.done?"1.5px solid #F3F4F6":"1.5px solid #F3F4F6",
+            opacity:task.done?0.7:1,
+          }}>
+            <div style={{display:"flex",gap:10,alignItems:"flex-start"}}>
+              <button onClick={()=>toggleTask(task.id)} className="btn"
+                style={{width:23,height:23,borderRadius:7,border:`2.5px solid ${task.done?ev.c1:"#DDD"}`,
+                  background:task.done?`linear-gradient(135deg,${ev.c1},${ev.c2})`:"#FFF",
+                  cursor:"pointer",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",color:"#FFF",fontSize:13,marginTop:1}}>
+                {task.done&&"✓"}
+              </button>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:6}}>
+                  <span style={{padding:"2px 9px",borderRadius:10,fontSize:10,fontFamily:"'Nunito',sans-serif",background:`linear-gradient(135deg,${ev.c1},${ev.c2})`,color:"#FFF"}}>{ev.emoji} {ev.name}</span>
+                  {task.priority&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:`${pc}18`,color:pc}}>{task.priority}</span>}
+                  {od&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#FEE2E2",color:"#DC2626"}}>⚠ Overdue</span>}
+                </div>
+                <div style={{fontFamily:"'Cormorant Garamond',serif",fontSize:17,color:task.done?"#BBB":"#1E3A5F",textDecoration:task.done?"line-through":"none",lineHeight:1.3}}>
+                  {task.title}
+                </div>
+                {task.desc&&<div style={{fontFamily:"'Nunito',sans-serif",fontSize:12,color:"#AAA",marginTop:4,lineHeight:1.5}}>{task.desc}</div>}
+                <div style={{display:"flex",gap:14,marginTop:6,flexWrap:"wrap"}}>
+                  {task.assignee&&<span style={{fontSize:11,color:"#BBB",fontFamily:"'Nunito',sans-serif"}}>👤 {task.assignee}</span>}
+                  {task.deadline&&<span style={{fontSize:11,color:od?"#DC2626":"#BBB",fontFamily:"'Nunito',sans-serif"}}>📅 {fmtDate(task.deadline)}</span>}
+                </div>
+              </div>
+              <button onClick={()=>delTask(task.id)}
+                style={{background:"none",border:"none",cursor:"pointer",fontSize:15,color:"#E5E7EB",padding:"2px 4px",flexShrink:0,lineHeight:1}}
+                onMouseEnter={e=>e.target.style.color="#EF4444"}
+                onMouseLeave={e=>e.target.style.color="#E5E7EB"}>
+                🗑
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ─── ANNOUNCEMENTS PAGE ──────────────────────────────────────────────────── */
+function AnnsPage({anns,delAnn,setModal}) {
+  return (
+    <div>
+      <button onClick={()=>setModal("ann")} className="btn"
+        style={{width:"100%",padding:"11px",border:"2px dashed #DB2777",borderRadius:14,background:"#FDF4FF",color:"#DB2777",fontFamily:"'Cormorant Garamond',serif",fontSize:16,cursor:"pointer",marginBottom:14}}>
+        + Post Announcement
+      </button>
+      {anns.length===0&&(
+        <div style={{textAlign:"center",padding:"50px 20px",color:"#CCC"}}>
+          <div style={{fontSize:44,marginBottom:8}}>📢</div>
+          <div style={{fontFamily:"'Nunito',sans-serif",fontSize:13}}>No announcements yet</div>
+        </div>
+      )}
+      {[...anns].reverse().map(a=>{
+        const {col,ico,lbl}=annMeta[a.type]||annMeta.info;
+        return (
+          <div key={a.id} style={{background:"#FFF",borderRadius:14,padding:"16px",marginBottom:12,boxShadow:"0 2px 10px rgba(0,0,0,0.05)",borderLeft:`4px solid ${col}`,border:`1px solid ${col}22`,borderLeftWidth:4}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:8}}>
+                  <span style={{fontSize:16}}>{ico}</span>
+                  <span style={{padding:"2px 9px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:`${col}18`,color:col}}>{lbl}</span>
+                </div>
+                <div style={{fontFamily:"'Cormorant Garamond',serif",fontSize:18,color:"#1E3A5F",marginBottom:6,lineHeight:1.3}}>{a.title}</div>
+                {a.msg&&<div style={{fontFamily:"'Nunito',sans-serif",fontSize:13,color:"#777",lineHeight:1.6}}>{a.msg}</div>}
+                <div style={{fontSize:10,color:"#DDD",fontFamily:"'Nunito',sans-serif",marginTop:10}}>
+                  {new Date(a.at).toLocaleDateString("en",{weekday:"short",month:"short",day:"numeric"})} · {new Date(a.at).toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit"})}
+                </div>
+              </div>
+              <button onClick={()=>delAnn(a.id)} style={{background:"none",border:"none",cursor:"pointer",fontSize:15,color:"#E5E7EB",marginLeft:10,flexShrink:0,lineHeight:1}}
+                onMouseEnter={e=>e.target.style.color="#EF4444"} onMouseLeave={e=>e.target.style.color="#E5E7EB"}>🗑</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ─── VENDORS PAGE ────────────────────────────────────────────────────────── */
+function VendorsPage({vendors,delVendor,setModal}) {
+  return (
+    <div>
+      <button onClick={()=>setModal("vendor")} className="btn"
+        style={{width:"100%",padding:"11px",border:"2px dashed #1D4ED8",borderRadius:14,background:"#EFF6FF",color:"#1D4ED8",fontFamily:"'Cormorant Garamond',serif",fontSize:16,cursor:"pointer",marginBottom:14}}>
+        + Add Vendor / Supplier
+      </button>
+      {vendors.length===0&&(
+        <div style={{textAlign:"center",padding:"50px 20px",color:"#CCC"}}>
+          <div style={{fontSize:44,marginBottom:8}}>📋</div>
+          <div style={{fontFamily:"'Nunito',sans-serif",fontSize:13}}>No vendors yet — add your first one!</div>
+        </div>
+      )}
+      {vendors.map(v=>{
+        const ev=EVENTS.find(e=>e.id===v.event);
+        return (
+          <div key={v.id} style={{background:"#FFF",borderRadius:14,padding:"14px",marginBottom:10,boxShadow:"0 2px 10px rgba(0,0,0,0.05)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap",marginBottom:6}}>
+                  <span style={{fontFamily:"'Cormorant Garamond',serif",fontSize:18,color:"#1E3A5F",fontWeight:600}}>{v.name}</span>
+                  {v.cat&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#EFF6FF",color:"#1D4ED8"}}>{v.cat}</span>}
+                  {ev&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:`linear-gradient(135deg,${ev.c1},${ev.c2})`,color:"#FFF"}}>{ev.emoji} {ev.name}</span>}
+                  {!ev&&v.event==="all"&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#F3F4F6",color:"#6B7280"}}>All Events</span>}
+                </div>
+                <div style={{display:"flex",gap:16,flexWrap:"wrap",marginBottom:v.notes?4:0}}>
+                  {v.phone&&<a href={`tel:${v.phone}`} style={{fontSize:12,color:"#1D4ED8",fontFamily:"'Nunito',sans-serif",textDecoration:"none"}}>📞 {v.phone}</a>}
+                  {v.email&&<a href={`mailto:${v.email}`} style={{fontSize:12,color:"#1D4ED8",fontFamily:"'Nunito',sans-serif",textDecoration:"none"}}>✉️ {v.email}</a>}
+                </div>
+                {v.notes&&<div style={{fontSize:11,color:"#BBB",fontFamily:"'Nunito',sans-serif",marginTop:4,lineHeight:1.5}}>{v.notes}</div>}
+              </div>
+              <button onClick={()=>delVendor(v.id)} style={{background:"none",border:"none",cursor:"pointer",fontSize:15,color:"#E5E7EB",marginLeft:10,flexShrink:0,lineHeight:1}}
+                onMouseEnter={e=>e.target.style.color="#EF4444"} onMouseLeave={e=>e.target.style.color="#E5E7EB"}>🗑</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ─── FAMILY PAGE ─────────────────────────────────────────────────────────── */
+function FamilyPage({family,tasks,delMember,setModal}) {
+  return (
+    <div>
+      <button onClick={()=>setModal("member")} className="btn"
+        style={{width:"100%",padding:"11px",border:"2px dashed #059669",borderRadius:14,background:"#ECFDF5",color:"#059669",fontFamily:"'Cormorant Garamond',serif",fontSize:16,cursor:"pointer",marginBottom:14}}>
+        + Add Family Member
+      </button>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+        {family.map((m,i)=>{
+          const nm=m.name||m, rl=m.role||"";
+          const mT=tasks.filter(t=>t.assignee===nm);
+          const pen=mT.filter(t=>!t.done).length, dn=mT.filter(t=>t.done).length;
+          const hasOD=mT.some(t=>isOverdue(t.deadline,t.done));
+          return (
+            <div key={`${nm}-${i}`} style={{background:"#FFF",borderRadius:14,padding:"14px 12px",boxShadow:"0 2px 10px rgba(0,0,0,0.05)",border:hasOD?"1.5px solid #FECACA":"1.5px solid #F3F4F6",position:"relative"}}>
+              {hasOD&&<span style={{position:"absolute",top:8,right:8,fontSize:14}}>⚠️</span>}
+              <div style={{fontSize:30,textAlign:"center",marginBottom:5}}>{AVATARS[i%AVATARS.length]}</div>
+              <div style={{fontFamily:"'Cormorant Garamond',serif",fontSize:16,color:"#1E3A5F",textAlign:"center",lineHeight:1.2,marginBottom:rl?2:8}}>{nm}</div>
+              {rl&&<div style={{fontFamily:"'Nunito',sans-serif",fontSize:10,color:"#CCC",textAlign:"center",marginBottom:8,lineHeight:1.3}}>{rl}</div>}
+              <div style={{display:"flex",gap:4,justifyContent:"center",flexWrap:"wrap",marginBottom:10}}>
+                {pen>0&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#FEF3C7",color:"#92400E"}}>{pen} pending</span>}
+                {dn>0&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#D1FAE5",color:"#065F46"}}>{dn} done</span>}
+                {mT.length===0&&<span style={{padding:"2px 8px",borderRadius:8,fontSize:10,fontFamily:"'Nunito',sans-serif",background:"#F3F4F6",color:"#D1D5DB"}}>no tasks</span>}
+              </div>
+              <button onClick={()=>delMember(m)} className="btn"
+                style={{display:"block",width:"100%",padding:"4px",background:"none",border:"1px solid #F3F4F6",borderRadius:6,cursor:"pointer",fontSize:10,color:"#D1D5DB",fontFamily:"'Nunito',sans-serif"}}
+                onMouseEnter={e=>{e.currentTarget.style.color="#EF4444";e.currentTarget.style.borderColor="#FECACA";}}
+                onMouseLeave={e=>{e.currentTarget.style.color="#D1D5DB";e.currentTarget.style.borderColor="#F3F4F6";}}>
+                Remove
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ─── MAIN APP ────────────────────────────────────────────────────────────── */
+export default function WeddingApp() {
+  const [tab,setTab]   = useState("home");
+  const [tasks,setTasks] = useState([]);
+  const [anns,setAnns]   = useState([]);
+  const [family,setFamily] = useState(DEF_FAMILY);
+  const [vendors,setVendors] = useState([]);
+  const [budget,setBudget] = useState({haldi:"",sangeet:"",baraat:"",reception:""});
+  const [guests,setGuests] = useState({haldi:"",sangeet:"",baraat:"",reception:""});
+  const [modal,setModal] = useState(null);
+  const [filterEv,setFilterEv] = useState("all");
+  const [ready,setReady] = useState(false);
+
+  useEffect(()=>{
+    (async()=>{
+      setTasks(await S.get("wapp2-tasks",[]));
+      setAnns(await S.get("wapp2-anns",[]));
+      setFamily(await S.get("wapp2-family",DEF_FAMILY));
+      setVendors(await S.get("wapp2-vendors",[]));
+      setBudget(await S.get("wapp2-budget",{haldi:"",sangeet:"",baraat:"",reception:""}));
+      setGuests(await S.get("wapp2-guests",{haldi:"",sangeet:"",baraat:"",reception:""}));
+      setReady(true);
+    })();
+  },[]);
+
+  useEffect(()=>{if(ready)S.set("wapp2-tasks",tasks);},[tasks,ready]);
+  useEffect(()=>{if(ready)S.set("wapp2-anns",anns);},[anns,ready]);
+  useEffect(()=>{if(ready)S.set("wapp2-family",family);},[family,ready]);
+  useEffect(()=>{if(ready)S.set("wapp2-vendors",vendors);},[vendors,ready]);
+  useEffect(()=>{if(ready)S.set("wapp2-budget",budget);},[budget,ready]);
+  useEffect(()=>{if(ready)S.set("wapp2-guests",guests);},[guests,ready]);
+
+  const addTask = t => setTasks(p=>[...p,{...t,id:Date.now(),done:false,at:Date.now()}]);
+  const toggleTask = id => setTasks(p=>p.map(t=>t.id===id?{...t,done:!t.done}:t));
+  const delTask = id => setTasks(p=>p.filter(t=>t.id!==id));
+  const addAnn = a => setAnns(p=>[...p,{...a,id:Date.now(),at:Date.now()}]);
+  const delAnn = id => setAnns(p=>p.filter(a=>a.id!==id));
+  const addVendor = v => setVendors(p=>[...p,{...v,id:Date.now()}]);
+  const delVendor = id => setVendors(p=>p.filter(v=>v.id!==id));
+  const addMember = m => setFamily(p=>[...p,m]);
+  const delMember = m => setFamily(p=>p.filter(x=>(x.name||x)!==(m.name||m)));
+
+  const pending = tasks.filter(t=>!t.done).length;
+  const overdue = tasks.filter(t=>isOverdue(t.deadline,t.done)).length;
+  const familyNames = family.map(m=>m.name||m);
+
+  const fabAction = () => {
+    if(tab==="anns") setModal("ann");
+    else if(tab==="vendors") setModal("vendor");
+    else if(tab==="family") setModal("member");
+    else setModal("task");
+  };
+
+  if(!ready) return (
+    <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",height:"100vh",background:"#FFFDF9",gap:14}}>
+      <div style={{fontSize:48}}>💍</div>
+      <div style={{fontFamily:"'Cormorant Garamond',Georgia,serif",fontSize:20,color:"#C9A84C",letterSpacing:1}}>Loading your wedding app...</div>
+    </div>
+  );
+
+  return (
+    <div style={{fontFamily:"'Nunito',sans-serif",background:"#FFFDF9",minHeight:"100vh",paddingBottom:88}}>
+      <style>{CSS}</style>
+
+      {/* ── HEADER ── */}
+      <div style={{background:"linear-gradient(135deg,#1E3A5F 0%,#1A4731 55%,#C9A84C 100%)",padding:"16px 20px 13px",textAlign:"center",position:"sticky",top:0,zIndex:200,boxShadow:"0 4px 20px rgba(0,0,0,0.22)"}}>
+        <div style={{fontSize:9,color:"rgba(255,215,0,0.65)",letterSpacing:5,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:2}}>✦ the ✦</div>
+        <h1 style={{fontSize:22,fontWeight:700,color:"#FFF",letterSpacing:1.5,margin:"0 0 1px",fontFamily:"'Cormorant Garamond',serif"}}>Sharma · Patel Wedding</h1>
+        <div style={{fontSize:9,color:"rgba(255,255,255,0.45)",letterSpacing:4,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase"}}>Family Coordination Hub</div>
+        {overdue>0&&<div style={{marginTop:8,background:"rgba(220,38,38,0.88)",borderRadius:20,padding:"3px 13px",display:"inline-block",fontSize:10,color:"#FFF",fontFamily:"'Nunito',sans-serif"}}>⚠ {overdue} overdue task{overdue>1?"s":""}</div>}
+      </div>
+
+      {/* ── PAGE LABEL ── */}
+      <div style={{padding:"14px 16px 0",maxWidth:720,margin:"0 auto"}}>
+        <div style={{fontSize:10,color:"#CCC",letterSpacing:3,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase",marginBottom:14}}>
+          ✦ {({home:"Overview",tasks:"Task Board",anns:"Noticeboard",vendors:"Vendor Directory",family:"Family Members"})[tab]}
+        </div>
+      </div>
+
+      {/* ── CONTENT ── */}
+      <div style={{maxWidth:720,margin:"0 auto",padding:"0 14px"}}>
+        {tab==="home"&&<HomePage tasks={tasks} guests={guests} setGuests={setGuests} budget={budget} setBudget={setBudget} setTab={setTab} setFilterEv={setFilterEv} anns={anns} />}
+        {tab==="tasks"&&<TasksPage tasks={tasks} family={familyNames} filterEv={filterEv} setFilterEv={setFilterEv} toggleTask={toggleTask} delTask={delTask} setModal={setModal} />}
+        {tab==="anns"&&<AnnsPage anns={anns} delAnn={delAnn} setModal={setModal} />}
+        {tab==="vendors"&&<VendorsPage vendors={vendors} delVendor={delVendor} setModal={setModal} />}
+        {tab==="family"&&<FamilyPage family={family} tasks={tasks} delMember={delMember} setModal={setModal} />}
+      </div>
+
+      {/* ── BOTTOM NAV ── */}
+      <nav style={{position:"fixed",bottom:0,left:0,right:0,background:"#1E3A5F",display:"flex",justifyContent:"space-around",alignItems:"center",padding:"8px 0 16px",zIndex:300,boxShadow:"0 -4px 20px rgba(0,0,0,0.22)"}}>
+        {[{id:"home",ico:"🏠",lbl:"Home",badge:0},{id:"tasks",ico:"✅",lbl:"Tasks",badge:pending},{id:"anns",ico:"📢",lbl:"Notices",badge:0},{id:"vendors",ico:"📋",lbl:"Vendors",badge:0},{id:"family",ico:"👨‍👩‍👧",lbl:"Family",badge:0}].map(({id,ico,lbl,badge})=>(
+          <button key={id} onClick={()=>setTab(id)}
+            style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:2,color:tab===id?"#C9A84C":"rgba(255,255,255,0.4)",transition:"color 0.2s",position:"relative",padding:"0 8px",minWidth:52}}>
+            <span style={{fontSize:19}}>{ico}</span>
+            <span style={{fontSize:9,letterSpacing:0.5,fontFamily:"'Nunito',sans-serif",textTransform:"uppercase"}}>{lbl}</span>
+            {badge>0&&<span style={{position:"absolute",top:-2,right:2,background:"#DC2626",color:"#FFF",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Nunito',sans-serif",fontWeight:700}}>{badge>9?"9+":badge}</span>}
+          </button>
+        ))}
+      </nav>
+
+      {/* ── FAB ── */}
+      <button onClick={fabAction} className="fab"
+        style={{position:"fixed",bottom:80,right:18,width:52,height:52,borderRadius:"50%",background:"linear-gradient(135deg,#C9A84C,#F59E0B)",border:"none",cursor:"pointer",fontSize:28,boxShadow:"0 6px 20px rgba(201,168,76,0.55)",zIndex:250,display:"flex",alignItems:"center",justifyContent:"center",transition:"transform 0.2s",lineHeight:1,color:"#FFF",fontWeight:300}}>
+        +
+      </button>
+
+      {/* ── MODALS ── */}
+      {modal==="task"&&<TaskModal family={familyNames} addTask={addTask} close={()=>setModal(null)} defaultEv={filterEv!=="all"?filterEv:"haldi"} />}
+      {modal==="ann"&&<AnnModal addAnn={addAnn} close={()=>setModal(null)} />}
+      {modal==="vendor"&&<VendorModal addVendor={addVendor} close={()=>setModal(null)} />}
+      {modal==="member"&&<MemberModal addMember={addMember} close={()=>setModal(null)} />}
+    </div>
+  );
+}
